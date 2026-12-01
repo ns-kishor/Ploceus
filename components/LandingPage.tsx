@@ -147,8 +147,8 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           {/* Logo brand (OnBrain typography: bold with colored symbol) */}
           <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
-            <div className="w-8 h-8 rounded-full bg-[#efecfe] border border-[#cfc4fd] flex items-center justify-center p-1.5 shadow-sm">
-              <Logo size={22} color="#6c4df6" glyph="#ffffff" />
+            <div className="w-9 h-9 rounded-xl bg-white border border-[#e7e8ef] flex items-center justify-center p-1 shadow-sm">
+              <Logo size={26} />
             </div>
             <span className="font-extrabold text-xl tracking-tight text-[#191b23]">
               Ploceus
@@ -222,7 +222,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
           {/* Animated Central Brand Symbol (like OnBrain's hero-mark) */}
           <div className="relative mb-6">
             <div className="w-20 h-20 md:w-24 md:h-24 rounded-full bg-white border-2 border-[#cfc4fd] p-4 shadow-xl shadow-purple-500/10 flex items-center justify-center animate-pulse">
-              <Logo size={48} color="#6c4df6" glyph="#5636e3" />
+              <Logo size={52} />
             </div>
             {/* Ambient signal ring */}
             <div className="absolute -inset-3 rounded-full border border-dashed border-[#6c4df6]/30 animate-spin [animation-duration:20s] pointer-events-none" />
@@ -758,8 +758,8 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
 
               {/* Center Hub: Ploceus Canvas Engine */}
               <div className="text-center py-6 flex flex-col items-center">
-                <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-[#6c4df6] to-[#5636e3] text-white p-4 shadow-xl shadow-purple-500/25 flex items-center justify-center mb-3">
-                  <Logo size={42} color="#ffffff" glyph="#191b23" />
+                <div className="w-20 h-20 rounded-3xl bg-white border-2 border-[#cfc4fd] p-3.5 shadow-xl shadow-purple-500/15 flex items-center justify-center mb-3">
+                  <Logo size={48} />
                 </div>
                 <b className="text-sm text-[#191b23]">Ploceus Studio</b>
                 <span className="text-xs text-[#63687a]">Universal Prompt Generator</span>

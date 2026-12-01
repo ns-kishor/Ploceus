@@ -4061,9 +4061,19 @@ export default function Editor({ initialLang, onReady, onBackHome }: { initialLa
                   }}
                   title="Ploceus (Go to Home)"
                   aria-label="Ploceus (Go to Home)"
-                  style={{ width: 40, height: 40, display: "grid", placeItems: "center", cursor: "pointer" }}
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: "#ffffff",
+                    border: "1px solid rgba(0, 0, 0, 0.08)",
+                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.06)",
+                    display: "grid",
+                    placeItems: "center",
+                    cursor: "pointer",
+                  }}
                 >
-                  <Logo size={32} color={p.primary} glyph={p.onPrimary} />
+                  <Logo size={26} />
                 </div>
               )}
               <div style={{ height: 6 }} />

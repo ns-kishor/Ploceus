@@ -83,8 +83,18 @@ export function Skeleton() {
     <div className="m3e-skel" aria-hidden>
       <aside className="m3e-skel-left">
         <div className="m3e-skel-rail">
-          <div style={{ width: 40, height: 40, display: "grid", placeItems: "center" }}>
-            <Logo size={32} color="var(--skel-primary)" />
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 10,
+              background: "#ffffff",
+              border: "1px solid rgba(0, 0, 0, 0.08)",
+              display: "grid",
+              placeItems: "center",
+            }}
+          >
+            <Logo size={26} />
           </div>
           <div style={{ height: 6 }} />
           {Array.from({ length: 7 }, (_, i) => (
