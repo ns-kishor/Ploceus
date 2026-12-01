@@ -131,6 +131,10 @@ import { hasShareHash, readShareHash } from "@/lib/share";
 import { LoadingIndicator } from "@/components/Loading";
 import { draftDesign } from "@/lib/ai";
 import { ShareDialog } from "@/components/ShareMenu";
+import { AuthModal } from "@/components/AuthModal";
+import { CloudProjectsModal } from "@/components/CloudProjectsModal";
+import type { User } from "@supabase/supabase-js";
+import { getCurrentUser, loadPublicProjectBySlug, onAuthChange, saveCloudProject, type CloudProject } from "@/lib/supabase";
 import { ColorPanel } from "@/components/ColorPanel";
 import { MotionPanel, ShapePanel, TypePanel } from "@/components/ThemePanel";
 import { ThemeContext, ensureFontLoaded, ensureLangFontLoaded } from "@/lib/theme";
@@ -451,7 +455,19 @@ const LEFT_TABS: { key: LeftTab; icon: string; title: "parts" | "layers" | "colo
   { key: "ai", icon: "auto_awesome", title: "ai" },
 ];
 
-export default function Editor({ initialLang, onReady, onBackHome }: { initialLang: Lang; onReady?: () => void; onBackHome?: () => void }) {
+export default function Editor({
+  initialLang,
+  onReady,
+  onBackHome,
+  initialCloudProject,
+  onClearInitialCloudProject,
+}: {
+  initialLang: Lang;
+  onReady?: () => void;
+  onBackHome?: () => void;
+  initialCloudProject?: CloudProject | null;
+  onClearInitialCloudProject?: () => void;
+}) {
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
   /* ---------- document ---------- */
@@ -504,6 +520,11 @@ export default function Editor({ initialLang, onReady, onBackHome }: { initialLa
   /** a project file waiting for the author to confirm replacing the canvas */
   const [pendingImport, setPendingImport] = useState<Doc | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [cloudOpen, setCloudOpen] = useState(false);
+  const [cloudProjectId, setCloudProjectId] = useState<string | null>(null);
+  const [cloudBusy, setCloudBusy] = useState(false);
   /** the idea typed into the "ask an AI" dialog; kept here so a failed draft does not lose it */
   const [ideaText, setIdeaText] = useState("");
   /** a model is drafting a design right now */
@@ -2561,6 +2582,67 @@ export default function Editor({ initialLang, onReady, onBackHome }: { initialLa
     queueMicrotask(() => fitRef.current());
   };
 
+  /* Supabase auth subscription & cloud project loading */
+  useEffect(() => {
+    void getCurrentUser().then(setCloudUser);
+    return onAuthChange(setCloudUser);
+  }, []);
+
+  useEffect(() => {
+    if (editAccess !== "editable" || !initialCloudProject) return;
+    importDoc(initialCloudProject.doc);
+    setCloudProjectId(initialCloudProject.id);
+    onClearInitialCloudProject?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editAccess, initialCloudProject]);
+
+  useEffect(() => {
+    if (editAccess !== "editable" || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const slug = params.get("cloud");
+    if (!slug) return;
+    let active = true;
+    void loadPublicProjectBySlug(slug)
+      .then((proj) => {
+        if (!active) return;
+        if (proj) {
+          arrive(proj.doc);
+          showToast(`Loaded "${proj.title}"`, 2000, "cloud_done");
+        } else {
+          showToast("Shared cloud project not found or is private", 3000, "error");
+        }
+        params.delete("cloud");
+        const nextSearch = params.toString();
+        const nextUrl = window.location.pathname + (nextSearch ? `?${nextSearch}` : "") + window.location.hash;
+        window.history.replaceState(null, "", nextUrl);
+      })
+      .catch(() => {
+        if (active) showToast("Could not load cloud project", 3000, "error");
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editAccess]);
+
+  const handleQuickCloudSave = async () => {
+    if (!cloudUser) {
+      setAuthOpen(true);
+      return;
+    }
+    if (cloudBusy) return;
+    setCloudBusy(true);
+    try {
+      const saved = await saveCloudProject({ id: cloudProjectId, doc: docRef.current });
+      setCloudProjectId(saved.id);
+      showToast("Saved to Cloud", 1600, "cloud_done");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not save to cloud", 2600, "error");
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
   /* A link with a design in its hash offers it once the editor is ready to take it,
      whether the page opened on that link or the link was pasted into this tab. */
   useEffect(() => {
@@ -4093,6 +4175,21 @@ export default function Editor({ initialLang, onReady, onBackHome }: { initialLa
                 </div>
               ))}
               <div style={{ flex: 1 }} onClick={() => !leftOpen && setLeftOpen(true)} />
+              <IconBtn
+                icon={cloudBusy ? "hourglass_top" : cloudProjectId ? "cloud_done" : "cloud_upload"}
+                p={p}
+                onClick={() => void handleQuickCloudSave()}
+                title={cloudUser ? "Save to Cloud" : "Sign in to Save to Cloud"}
+                size={44}
+              />
+              <IconBtn
+                icon={cloudUser ? "cloud" : "account_circle"}
+                p={p}
+                on={cloudOpen}
+                onClick={() => (cloudUser ? setCloudOpen(true) : setAuthOpen(true))}
+                title={cloudUser ? `Cloud Projects (${cloudUser.email})` : "Sign in / Cloud Projects"}
+                size={44}
+              />
               <LangMenu p={p} onLang={changeLanguage} side="right" size={44} />
               <GitHubLink p={p} size={44} />
             </div>
@@ -4931,6 +5028,33 @@ export default function Editor({ initialLang, onReady, onBackHome }: { initialLa
           onCancel={() => setConfirmClear(false)}
           onConfirm={clearAll}
         />
+
+        <AuthModal
+          open={authOpen}
+          onClose={() => setAuthOpen(false)}
+          onSuccess={(u) => {
+            setCloudUser(u);
+            showToast(`Signed in as ${u.email}`, 2000, "check");
+          }}
+        />
+
+        {cloudUser && (
+          <CloudProjectsModal
+            open={cloudOpen}
+            onClose={() => setCloudOpen(false)}
+            user={cloudUser}
+            p={p}
+            currentDoc={doc}
+            activeProjectId={cloudProjectId}
+            onActiveProjectChange={(proj) => setCloudProjectId(proj?.id ?? null)}
+            onLoadProject={(proj) => {
+              importDoc(proj.doc);
+              setCloudProjectId(proj.id);
+              showToast(`Opened "${proj.title}"`, 1800, "cloud_done");
+            }}
+            onToast={showToast}
+          />
+        )}
       </div>
 
       <AnimatePresence>

@@ -1,10 +1,13 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import type { User } from "@supabase/supabase-js";
+import { getCurrentUser, listCloudProjects, onAuthChange, signOutUser, type CloudProject } from "@/lib/supabase";
+import { AuthModal } from "./AuthModal";
 import { Logo } from "./Logo";
 
 interface LandingPageProps {
-  onStartDesigning: () => void;
+  onStartDesigning: (project?: CloudProject) => void;
 }
 
 export function LandingPage({ onStartDesigning }: LandingPageProps) {
@@ -15,6 +18,25 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
   const [aiDraftStep, setAiDraftStep] = useState<number>(2);
   const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authOpen, setAuthOpen] = useState<boolean>(false);
+  const [projectsOpen, setProjectsOpen] = useState<boolean>(false);
+  const [cloudProjects, setCloudProjects] = useState<CloudProject[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState<boolean>(false);
+
+  useEffect(() => {
+    void getCurrentUser().then(setUser);
+    return onAuthChange(setUser);
+  }, []);
+
+  useEffect(() => {
+    if (!user || !projectsOpen) return;
+    setLoadingProjects(true);
+    void listCloudProjects()
+      .then(setCloudProjects)
+      .catch(() => {})
+      .finally(() => setLoadingProjects(false));
+  }, [user, projectsOpen]);
 
   // Auto-tick the hero scene like onbrain.app's ticking clock
   useEffect(() => {
@@ -165,15 +187,66 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
           </nav>
 
           {/* Right Action Buttons */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 relative">
+            {user ? (
+              <div className="relative">
+                <button
+                  onClick={() => setProjectsOpen(!projectsOpen)}
+                  className="hidden sm:inline-flex items-center gap-2 text-xs font-bold text-[#191b23] bg-white border border-[#d5d7e2] hover:border-[#6c4df6] px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#16a34a]" />
+                  <span className="max-w-[140px] truncate">{user.email}</span>
+                </button>
+                {projectsOpen && (
+                  <div className="absolute right-0 mt-2 w-72 bg-white border border-[#e7e8ef] rounded-2xl shadow-2xl p-3 z-50 text-left">
+                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#f6f6f9]">
+                      <span className="text-xs font-extrabold text-[#191b23]">My Cloud Sketches</span>
+                      <button
+                        onClick={() => {
+                          void signOutUser();
+                          setProjectsOpen(false);
+                        }}
+                        className="text-[11px] font-bold text-[#dc2626] hover:underline cursor-pointer"
+                      >
+                        Sign out
+                      </button>
+                    </div>
+                    {loadingProjects ? (
+                      <p className="text-xs text-[#63687a] py-3 text-center">Loading...</p>
+                    ) : cloudProjects.length === 0 ? (
+                      <p className="text-xs text-[#63687a] py-3 text-center">No saved cloud projects yet.</p>
+                    ) : (
+                      <div className="max-h-56 overflow-y-auto space-y-1.5">
+                        {cloudProjects.map((proj) => (
+                          <button
+                            key={proj.id}
+                            onClick={() => {
+                              setProjectsOpen(false);
+                              onStartDesigning(proj);
+                            }}
+                            className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#efecfe] transition flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="text-xs font-bold text-[#191b23] truncate pr-2">{proj.title}</span>
+                            <span className="text-[10px] font-semibold text-[#6c4df6] shrink-0">
+                              {proj.screen_count}s
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                onClick={() => setAuthOpen(true)}
+                className="hidden sm:inline-flex text-[0.92rem] font-bold text-[#191b23] hover:text-[#6c4df6] px-3 py-1.5 transition-colors cursor-pointer"
+              >
+                Sign in
+              </button>
+            )}
             <button
-              onClick={onStartDesigning}
-              className="hidden sm:inline-flex text-[0.92rem] font-bold text-[#191b23] hover:text-[#6c4df6] px-3 py-1.5 transition-colors"
-            >
-              Open Canvas
-            </button>
-            <button
-              onClick={onStartDesigning}
+              onClick={() => onStartDesigning()}
               className="btn-ob-primary px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 cursor-pointer"
             >
               <span>Start Designing Free</span>
@@ -240,7 +313,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
           {/* Hero CTAs */}
           <div className="flex flex-wrap items-center justify-center gap-3.5 mb-14">
             <button
-              onClick={onStartDesigning}
+              onClick={() => onStartDesigning()}
               className="btn-ob-primary px-7 py-3.5 rounded-xl text-base font-bold flex items-center gap-2.5 cursor-pointer shadow-lg"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -339,7 +412,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
                   </span>
                 </div>
                 <button
-                  onClick={onStartDesigning}
+                  onClick={() => onStartDesigning()}
                   className="font-bold text-[#6c4df6] hover:underline"
                 >
                   Try now &rarr;
@@ -643,7 +716,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
 
                     <div className="flex gap-2 pt-1">
                       <button
-                        onClick={onStartDesigning}
+                        onClick={() => onStartDesigning()}
                         className="btn-ob-primary py-1.5 px-3 rounded-lg text-xs font-bold"
                       >
                         Accept &amp; Open on Canvas
@@ -825,7 +898,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
               <span className="text-xs text-[#63687a]">10 minutes of visual sketching. Zero boilerplate code written by hand.</span>
             </div>
             <button
-              onClick={onStartDesigning}
+              onClick={() => onStartDesigning()}
               className="btn-ob-primary px-6 py-2.5 rounded-xl text-xs font-bold flex-shrink-0 cursor-pointer"
             >
               Start Designing Free &rarr;
@@ -845,7 +918,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
           </p>
 
           <button
-            onClick={onStartDesigning}
+            onClick={() => onStartDesigning()}
             className="btn-ob-primary px-8 py-4 rounded-xl text-base font-bold inline-flex items-center gap-2 cursor-pointer shadow-xl"
           >
             <span>Start Designing Free</span>
@@ -872,7 +945,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
           </div>
 
           <div className="flex items-center gap-6 font-semibold">
-            <button onClick={onStartDesigning} className="hover:text-[#191b23]">Canvas Editor</button>
+            <button onClick={() => onStartDesigning()} className="hover:text-[#191b23]">Canvas Editor</button>
             <a href="https://github.com/ns-kishor/Ploceus" target="_blank" rel="noreferrer" className="hover:text-[#191b23]">GitHub</a>
             <a href="#how" className="hover:text-[#191b23]">Workflow</a>
             <a href="#ai" className="hover:text-[#191b23]">Prompt Guide</a>
@@ -883,6 +956,8 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
           </div>
         </div>
       </footer>
+
+      <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
     </div>
   );
 }
