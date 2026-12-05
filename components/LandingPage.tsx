@@ -1,8 +1,16 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
-import { getCurrentUser, listCloudProjects, onAuthChange, signOutUser, type CloudProject } from "@/lib/supabase";
+import {
+  deleteCloudProject,
+  duplicateCloudProject,
+  getCurrentUser,
+  listCloudProjects,
+  onAuthChange,
+  signOutUser,
+  type CloudProject,
+} from "@/lib/supabase";
 import { AuthModal } from "./AuthModal";
 import { Logo } from "./Logo";
 
@@ -20,9 +28,27 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [user, setUser] = useState<User | null>(null);
   const [authOpen, setAuthOpen] = useState<boolean>(false);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signup");
   const [projectsOpen, setProjectsOpen] = useState<boolean>(false);
   const [cloudProjects, setCloudProjects] = useState<CloudProject[]>([]);
   const [loadingProjects, setLoadingProjects] = useState<boolean>(false);
+
+  const openAuth = (mode: "signin" | "signup") => {
+    setAuthMode(mode);
+    setAuthOpen(true);
+  };
+
+  const refreshProjects = useCallback(async () => {
+    setLoadingProjects(true);
+    try {
+      const list = await listCloudProjects();
+      setCloudProjects(list);
+    } catch {
+      setCloudProjects([]);
+    } finally {
+      setLoadingProjects(false);
+    }
+  }, []);
 
   useEffect(() => {
     void getCurrentUser().then(setUser);
@@ -30,13 +56,12 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
   }, []);
 
   useEffect(() => {
-    if (!user || !projectsOpen) return;
-    setLoadingProjects(true);
-    void listCloudProjects()
-      .then(setCloudProjects)
-      .catch(() => {})
-      .finally(() => setLoadingProjects(false));
-  }, [user, projectsOpen]);
+    if (!user) {
+      setCloudProjects([]);
+      return;
+    }
+    void refreshProjects();
+  }, [user, refreshProjects]);
 
   // Auto-tick the hero scene like onbrain.app's ticking clock
   useEffect(() => {
@@ -187,20 +212,28 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
           </nav>
 
           {/* Right Action Buttons */}
-          <div className="flex items-center gap-3 relative">
+          <div className="flex items-center gap-2.5 relative">
             {user ? (
-              <div className="relative">
+              <div className="relative flex items-center gap-2">
+                <a
+                  href="#my-designs"
+                  className="hidden md:inline-flex items-center gap-1.5 text-xs font-bold text-[#6c4df6] bg-[#efecfe] hover:bg-[#e3ddfd] px-3 py-1.5 rounded-xl transition-colors"
+                >
+                  <span>My Designs ({cloudProjects.length})</span>
+                </a>
                 <button
                   onClick={() => setProjectsOpen(!projectsOpen)}
                   className="hidden sm:inline-flex items-center gap-2 text-xs font-bold text-[#191b23] bg-white border border-[#d5d7e2] hover:border-[#6c4df6] px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
                 >
                   <span className="w-2 h-2 rounded-full bg-[#16a34a]" />
-                  <span className="max-w-[140px] truncate">{user.email}</span>
+                  <span className="max-w-[130px] truncate">
+                    {(user.user_metadata?.full_name as string | undefined) || user.email}
+                  </span>
                 </button>
                 {projectsOpen && (
-                  <div className="absolute right-0 mt-2 w-72 bg-white border border-[#e7e8ef] rounded-2xl shadow-2xl p-3 z-50 text-left">
+                  <div className="absolute right-0 top-full mt-2 w-72 bg-white border border-[#e7e8ef] rounded-2xl shadow-2xl p-3 z-50 text-left">
                     <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#f6f6f9]">
-                      <span className="text-xs font-extrabold text-[#191b23]">My Cloud Sketches</span>
+                      <span className="text-xs font-extrabold text-[#191b23]">My Saved Designs</span>
                       <button
                         onClick={() => {
                           void signOutUser();
@@ -214,7 +247,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
                     {loadingProjects ? (
                       <p className="text-xs text-[#63687a] py-3 text-center">Loading...</p>
                     ) : cloudProjects.length === 0 ? (
-                      <p className="text-xs text-[#63687a] py-3 text-center">No saved cloud projects yet.</p>
+                      <p className="text-xs text-[#63687a] py-3 text-center">No saved designs yet.</p>
                     ) : (
                       <div className="max-h-56 overflow-y-auto space-y-1.5">
                         {cloudProjects.map((proj) => (
@@ -228,7 +261,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
                           >
                             <span className="text-xs font-bold text-[#191b23] truncate pr-2">{proj.title}</span>
                             <span className="text-[10px] font-semibold text-[#6c4df6] shrink-0">
-                              {proj.screen_count}s
+                              Edit &rarr;
                             </span>
                           </button>
                         ))}
@@ -238,12 +271,20 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
                 )}
               </div>
             ) : (
-              <button
-                onClick={() => setAuthOpen(true)}
-                className="hidden sm:inline-flex text-[0.92rem] font-bold text-[#191b23] hover:text-[#6c4df6] px-3 py-1.5 transition-colors cursor-pointer"
-              >
-                Sign in
-              </button>
+              <>
+                <button
+                  onClick={() => openAuth("signin")}
+                  className="hidden sm:inline-flex text-[0.9rem] font-bold text-[#191b23] hover:text-[#6c4df6] px-3 py-1.5 transition-colors cursor-pointer"
+                >
+                  Sign in
+                </button>
+                <button
+                  onClick={() => openAuth("signup")}
+                  className="hidden sm:inline-flex text-[0.85rem] font-bold text-[#6c4df6] bg-[#efecfe] hover:bg-[#e3ddfd] px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+                >
+                  Create Account
+                </button>
+              </>
             )}
             <button
               onClick={() => onStartDesigning()}
@@ -279,6 +320,43 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
             <a href="#canvas" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-[#191b23] border-b border-[#f6f6f9]">Canvas</a>
             <a href="#flow" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-[#191b23] border-b border-[#f6f6f9]">Prototyping</a>
             <a href="#ai" onClick={() => setMobileMenuOpen(false)} className="block py-2 text-[#191b23] border-b border-[#f6f6f9]">AI &amp; Prompts</a>
+            {user ? (
+              <div className="flex items-center justify-between py-2 border-b border-[#f6f6f9]">
+                <a href="#my-designs" onClick={() => setMobileMenuOpen(false)} className="text-[#6c4df6]">
+                  My Designs ({cloudProjects.length})
+                </a>
+                <button
+                  onClick={() => {
+                    void signOutUser();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="text-xs text-[#dc2626]"
+                >
+                  Sign out
+                </button>
+              </div>
+            ) : (
+              <div className="flex gap-2 pt-1">
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openAuth("signin");
+                  }}
+                  className="flex-1 btn-ob-secondary py-2 rounded-xl font-bold"
+                >
+                  Sign in
+                </button>
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openAuth("signup");
+                  }}
+                  className="flex-1 py-2 rounded-xl font-bold bg-[#efecfe] text-[#6c4df6]"
+                >
+                  Create Account
+                </button>
+              </div>
+            )}
             <button onClick={() => { setMobileMenuOpen(false); onStartDesigning(); }} className="w-full btn-ob-primary py-2.5 rounded-xl font-bold mt-2">
               Start Designing Free &rarr;
             </button>
@@ -311,7 +389,7 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
           </p>
 
           {/* Hero CTAs */}
-          <div className="flex flex-wrap items-center justify-center gap-3.5 mb-14">
+          <div className="flex flex-wrap items-center justify-center gap-3.5 mb-5">
             <button
               onClick={() => onStartDesigning()}
               className="btn-ob-primary px-7 py-3.5 rounded-xl text-base font-bold flex items-center gap-2.5 cursor-pointer shadow-lg"
@@ -323,16 +401,45 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
               <span className="text-white/80">&rarr;</span>
             </button>
 
-            <a
-              href="#how"
-              className="btn-ob-secondary px-6 py-3.5 rounded-xl text-base font-bold flex items-center gap-2"
-            >
-              <span>How Ploceus Works</span>
-              <svg className="w-4 h-4 text-[#63687a]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <path d="M19 9l-7 7-7-7" />
-              </svg>
-            </a>
+            {user ? (
+              <a
+                href="#my-designs"
+                className="btn-ob-secondary px-6 py-3.5 rounded-xl text-base font-bold flex items-center gap-2"
+              >
+                <span>My Saved Designs ({cloudProjects.length})</span>
+                <svg className="w-4 h-4 text-[#6c4df6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <path d="M19 9l-7 7-7-7" />
+                </svg>
+              </a>
+            ) : (
+              <button
+                onClick={() => openAuth("signup")}
+                className="btn-ob-secondary px-6 py-3.5 rounded-xl text-base font-bold flex items-center gap-2 cursor-pointer"
+              >
+                <span>Create Account to Save</span>
+                <span className="text-[#6c4df6]">&rarr;</span>
+              </button>
+            )}
           </div>
+
+          <p className="text-xs text-[#63687a] mb-12">
+            {user ? (
+              <span>
+                Signed in as <strong className="text-[#191b23]">{user.email}</strong> &middot; Your designs auto-save to your account.
+              </span>
+            ) : (
+              <span>
+                Guest designs are not saved after refresh &middot;{" "}
+                <button
+                  onClick={() => openAuth("signup")}
+                  className="font-bold text-[#6c4df6] hover:underline cursor-pointer"
+                >
+                  Create a free account
+                </button>{" "}
+                to save &amp; edit anytime.
+              </span>
+            )}
+          </p>
 
           {/* ===================== HERO INTERACTIVE MOCKUP SCENE =====================
                Faithful replica of OnBrain's live "Tu día" hero card with ticking clock */}
@@ -424,11 +531,126 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
               <svg className="w-3.5 h-3.5 text-[#6c4df6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <path d="M12 3c.6 4.3 2.3 6.4 7 7.5-4.7 1.1-6.4 3.2-7 7.5-.6-4.3-2.3-6.4-7-7.5 4.7-1.1 6.4-3.2 7-7.5Z" />
               </svg>
-              <span>100% in-browser &middot; No accounts &middot; Real Material 3 Expressive parts</span>
+              <span>Try as guest anytime &middot; Create an account to save &amp; edit later</span>
             </p>
           </div>
         </div>
       </section>
+
+      {/* ===================== USER SAVED DESIGNS DASHBOARD (When Signed In) ===================== */}
+      {user && (
+        <section id="my-designs" className="py-14 px-4 sm:px-6 bg-white border-y border-[#e7e8ef]">
+          <div className="max-w-6xl mx-auto">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+              <div>
+                <span className="chip-ob bg-[#efecfe] text-[#6c4df6] mb-2">YOUR ACCOUNT WORKSPACE</span>
+                <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#191b23]">
+                  Your Saved Designs
+                </h2>
+                <p className="text-xs sm:text-sm text-[#63687a] mt-1">
+                  Open any design to view or continue editing. All edits auto-save under your account.
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  onClick={() => void refreshProjects()}
+                  className="btn-ob-secondary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Refresh
+                </button>
+                <button
+                  onClick={() => onStartDesigning()}
+                  className="btn-ob-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  + New Design
+                </button>
+              </div>
+            </div>
+
+            {loadingProjects ? (
+              <div className="py-12 text-center text-sm text-[#63687a]">Loading your saved designs...</div>
+            ) : cloudProjects.length === 0 ? (
+              <div className="card-ob p-10 text-center bg-[#fafafc]">
+                <p className="text-sm font-bold text-[#191b23] mb-1">No designs saved yet</p>
+                <p className="text-xs text-[#63687a] mb-4">
+                  Click &ldquo;New Design&rdquo; to open the canvas. Any sketch you edit while signed in will automatically be saved here.
+                </p>
+                <button
+                  onClick={() => onStartDesigning()}
+                  className="btn-ob-primary px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Create Your First Design &rarr;
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {cloudProjects.map((proj) => {
+                  const updated = new Date(proj.updated_at).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  });
+                  return (
+                    <div
+                      key={proj.id}
+                      className="card-ob p-5 flex flex-col justify-between gap-4 hover:border-[#6c4df6] transition-colors bg-[#fafafc]"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2 mb-2">
+                          <h3 className="text-base font-extrabold text-[#191b23] truncate">{proj.title}</h3>
+                          <span className="chip-ob bg-[#efecfe] text-[#6c4df6] text-[10px] shrink-0">
+                            {proj.screen_count} {proj.screen_count === 1 ? "screen" : "screens"}
+                          </span>
+                        </div>
+                        {proj.brief ? (
+                          <p className="text-xs text-[#63687a] line-clamp-2 mb-2">{proj.brief}</p>
+                        ) : (
+                          <p className="text-xs text-[#a0a5b8] italic mb-2">No description</p>
+                        )}
+                        <div className="text-[11px] text-[#63687a]">
+                          {proj.frame_mode === "blank" ? "Freeform canvas" : "Phone / Desktop screens"} &middot; Updated {updated}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#e7e8ef]">
+                        <button
+                          onClick={() => onStartDesigning(proj)}
+                          className="btn-ob-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer flex-1"
+                        >
+                          Open &amp; Edit &rarr;
+                        </button>
+                        <button
+                          onClick={() => {
+                            void duplicateCloudProject(proj).then((dup) =>
+                              setCloudProjects((prev) => [dup, ...prev]),
+                            );
+                          }}
+                          title="Duplicate"
+                          className="btn-ob-secondary px-3 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                        >
+                          Copy
+                        </button>
+                        <button
+                          onClick={() => {
+                            void deleteCloudProject(proj.id).then(() =>
+                              setCloudProjects((prev) => prev.filter((item) => item.id !== proj.id)),
+                            );
+                          }}
+                          title="Delete"
+                          className="px-3 py-2 rounded-xl text-xs font-bold text-[#dc2626] bg-[#fdecec] hover:bg-[#fbd5d5] transition cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* ===================== THREE PRINCIPLES BAR (Dark on onbrain) ===================== */}
       <section className="bg-[#191b23] text-[#eceaf6] py-12 px-4 sm:px-6">
@@ -957,7 +1179,12 @@ export function LandingPage({ onStartDesigning }: LandingPageProps) {
         </div>
       </footer>
 
-      <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        initialMode={authMode}
+        onSuccess={(u) => setUser(u)}
+      />
     </div>
   );
 }

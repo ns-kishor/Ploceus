@@ -8,11 +8,12 @@ import { Logo } from "./Logo";
 interface AuthModalProps {
   open: boolean;
   onClose: () => void;
-  onSuccess?: (user: User) => void;
+  onSuccess?: (user: User, mode: "signin" | "signup") => void;
   initialMode?: "signin" | "signup";
+  subtitle?: string;
 }
 
-export function AuthModal({ open, onClose, onSuccess, initialMode = "signin" }: AuthModalProps) {
+export function AuthModal({ open, onClose, onSuccess, initialMode = "signup", subtitle }: AuthModalProps) {
   const [mode, setMode] = useState<"signin" | "signup">(initialMode);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -55,12 +56,12 @@ export function AuthModal({ open, onClose, onSuccess, initialMode = "signin" }: 
     try {
       if (mode === "signin") {
         const res = await signInWithEmail(email, password);
-        if (res.user) onSuccess?.(res.user);
+        if (res.user) onSuccess?.(res.user, "signin");
         onClose();
       } else {
         const res = await signUpWithEmail(email, password, fullName);
         if (res.session && res.user) {
-          onSuccess?.(res.user);
+          onSuccess?.(res.user, "signup");
           onClose();
         } else {
           setInfo("Account created! Please check your email to confirm, then sign in.");
@@ -81,7 +82,7 @@ export function AuthModal({ open, onClose, onSuccess, initialMode = "signin" }: 
         position: "fixed",
         inset: 0,
         zIndex: 120,
-        background: "rgba(17, 17, 28, 0.52)",
+        background: "rgba(17, 17, 28, 0.56)",
         backdropFilter: "blur(6px)",
         display: "grid",
         placeItems: "center",
@@ -92,7 +93,7 @@ export function AuthModal({ open, onClose, onSuccess, initialMode = "signin" }: 
         onClick={(e) => e.stopPropagation()}
         style={{
           width: "100%",
-          maxWidth: 420,
+          maxWidth: 430,
           background: "#ffffff",
           color: "#191b23",
           borderRadius: 24,
@@ -106,23 +107,23 @@ export function AuthModal({ open, onClose, onSuccess, initialMode = "signin" }: 
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <div
               style={{
-                width: 34,
-                height: 34,
-                borderRadius: 10,
+                width: 38,
+                height: 38,
+                borderRadius: 11,
                 background: "#f6f6f9",
                 border: "1px solid #e7e8ef",
                 display: "grid",
                 placeItems: "center",
               }}
             >
-              <Logo size={24} />
+              <Logo size={26} />
             </div>
             <div>
               <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: "-0.02em" }}>
-                {mode === "signin" ? "Sign in to Ploceus" : "Create Ploceus Account"}
+                {mode === "signup" ? "Create Ploceus Account" : "Sign in to Ploceus"}
               </div>
               <div style={{ fontSize: 12, color: "#63687a" }}>
-                Sync sketches &amp; share cloud links
+                {subtitle ?? "Save your designs & edit them anytime"}
               </div>
             </div>
           </div>
@@ -158,7 +159,7 @@ export function AuthModal({ open, onClose, onSuccess, initialMode = "signin" }: 
             marginBottom: 18,
           }}
         >
-          {(["signin", "signup"] as const).map((tab) => (
+          {(["signup", "signin"] as const).map((tab) => (
             <button
               key={tab}
               type="button"
@@ -179,7 +180,7 @@ export function AuthModal({ open, onClose, onSuccess, initialMode = "signin" }: 
                 boxShadow: mode === tab ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
               }}
             >
-              {tab === "signin" ? "Sign In" : "Create Account"}
+              {tab === "signup" ? "Create Account" : "Sign In"}
             </button>
           ))}
         </div>
@@ -308,9 +309,13 @@ export function AuthModal({ open, onClose, onSuccess, initialMode = "signin" }: 
               boxShadow: "0 6px 18px -6px rgba(108, 77, 246, 0.65)",
             }}
           >
-            {busy ? "Please wait..." : mode === "signin" ? "Sign In" : "Create Account"}
+            {busy ? "Please wait..." : mode === "signup" ? "Create Account & Continue" : "Sign In"}
           </button>
         </form>
+
+        <div style={{ marginTop: 14, textAlign: "center", fontSize: 11, color: "#63687a", lineHeight: 1.5 }}>
+          You can also design as a guest without an account, though guest designs are not saved after closing or refreshing.
+        </div>
       </div>
     </div>
   );

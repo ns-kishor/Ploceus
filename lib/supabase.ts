@@ -24,6 +24,15 @@ export function getSupabase(): SupabaseClient | null {
 
 export const isSupabaseConfigured = (): boolean => Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
+export type UserProfile = {
+  id: string;
+  email: string | null;
+  full_name: string | null;
+  avatar_url: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type CloudProject = {
   id: string;
   user_id: string;
@@ -43,6 +52,15 @@ export async function getCurrentUser(): Promise<User | null> {
   if (!sb) return null;
   const { data } = await sb.auth.getUser();
   return data.user ?? null;
+}
+
+export async function getCurrentProfile(): Promise<UserProfile | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const { data: userData } = await sb.auth.getUser();
+  if (!userData.user) return null;
+  const { data } = await sb.from("profiles").select("*").eq("id", userData.user.id).maybeSingle();
+  return (data as UserProfile) ?? null;
 }
 
 export async function signInWithEmail(email: string, password: string) {
@@ -86,9 +104,12 @@ export function onAuthChange(cb: (user: User | null) => void): () => void {
 export async function listCloudProjects(): Promise<CloudProject[]> {
   const sb = getSupabase();
   if (!sb) return [];
+  const { data: userData } = await sb.auth.getUser();
+  if (!userData.user) return [];
   const { data, error } = await sb
     .from("projects")
     .select("*")
+    .eq("user_id", userData.user.id)
     .order("updated_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as CloudProject[];
@@ -102,15 +123,15 @@ export async function saveCloudProject(opts: {
   const sb = getSupabase();
   if (!sb) throw new Error("Supabase is not configured.");
   const { data: userData, error: userErr } = await sb.auth.getUser();
-  if (userErr || !userData.user) throw new Error("Please sign in to save to the cloud.");
+  if (userErr || !userData.user) throw new Error("Please sign in to save your design.");
 
-  const title = (opts.titleOverride ?? opts.doc.title ?? "").trim() || "Untitled Sketch";
+  const title = (opts.titleOverride ?? opts.doc.title ?? "").trim() || "Untitled Design";
   const brief = (opts.doc.brief ?? "").trim();
   const payload = {
     user_id: userData.user.id,
     title,
     brief,
-    doc: opts.doc,
+    doc: { ...opts.doc, title },
     frame_mode: opts.doc.frame ?? "phone",
     screen_count: Math.max(1, opts.doc.frames?.length ?? 1),
   };
@@ -129,6 +150,37 @@ export async function saveCloudProject(opts: {
   const { data, error } = await sb.from("projects").insert(payload).select().single();
   if (error) throw error;
   return data as CloudProject;
+}
+
+export async function renameCloudProject(id: string, newTitle: string): Promise<CloudProject> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("Supabase is not configured.");
+  const { data: userData } = await sb.auth.getUser();
+  if (!userData.user) throw new Error("Please sign in first.");
+  const existing = await loadCloudProject(id);
+  if (!existing) throw new Error("Design not found.");
+  const cleanTitle = newTitle.trim() || "Untitled Design";
+  const { data, error } = await sb
+    .from("projects")
+    .update({
+      title: cleanTitle,
+      doc: { ...existing.doc, title: cleanTitle },
+    })
+    .eq("id", id)
+    .eq("user_id", userData.user.id)
+    .select()
+    .single();
+  if (error) throw error;
+  return data as CloudProject;
+}
+
+export async function duplicateCloudProject(proj: CloudProject): Promise<CloudProject> {
+  const copyTitle = `${proj.title} (Copy)`;
+  return saveCloudProject({
+    id: null,
+    doc: { ...proj.doc, title: copyTitle },
+    titleOverride: copyTitle,
+  });
 }
 
 export async function loadCloudProject(id: string): Promise<CloudProject | null> {

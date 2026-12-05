@@ -134,7 +134,14 @@ import { ShareDialog } from "@/components/ShareMenu";
 import { AuthModal } from "@/components/AuthModal";
 import { CloudProjectsModal } from "@/components/CloudProjectsModal";
 import type { User } from "@supabase/supabase-js";
-import { getCurrentUser, loadPublicProjectBySlug, onAuthChange, saveCloudProject, type CloudProject } from "@/lib/supabase";
+import {
+  getCurrentUser,
+  loadCloudProject,
+  loadPublicProjectBySlug,
+  onAuthChange,
+  saveCloudProject,
+  type CloudProject,
+} from "@/lib/supabase";
 import { ColorPanel } from "@/components/ColorPanel";
 import { MotionPanel, ShapePanel, TypePanel } from "@/components/ThemePanel";
 import { ThemeContext, ensureFontLoaded, ensureLangFontLoaded } from "@/lib/theme";
@@ -521,10 +528,19 @@ export default function Editor({
   const [pendingImport, setPendingImport] = useState<Doc | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signup");
   const [cloudOpen, setCloudOpen] = useState(false);
   const [cloudProjectId, setCloudProjectId] = useState<string | null>(null);
+  const cloudProjectIdRef = useRef<string | null>(null);
+  cloudProjectIdRef.current = cloudProjectId;
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudSaveState, setCloudSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const baselineJsonRef = useRef<string>("");
+  const lastSavedJsonRef = useRef<string>("");
+  const suppressAutoSaveRef = useRef<boolean>(false);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** the idea typed into the "ask an AI" dialog; kept here so a failed draft does not lose it */
   const [ideaText, setIdeaText] = useState("");
   /** a model is drafting a design right now */
@@ -785,19 +801,9 @@ export default function Editor({
     // React's development double-run would otherwise read back its own first save
     if (loadedRef.current) return;
     try {
-      const d = localStorage.getItem(DOC_KEY);
-      if (d) {
-        hadDocRef.current = true;
-        applyDoc(JSON.parse(d) as Partial<Doc>, false);
-        // frame mode is decided by the device (media-query effect), not restored
-      }
-      const before = d ? localStorage.getItem(BEFORE_KEY) : null;
-      if (!d) localStorage.removeItem(BEFORE_KEY);
-      if (before) {
-        const value: unknown = JSON.parse(before);
-        if (isProject(value)) setDraftBefore(value);
-        else localStorage.removeItem(BEFORE_KEY);
-      }
+      // Guest designs must never persist in localStorage across reloads.
+      localStorage.removeItem(DOC_KEY);
+      localStorage.removeItem(BEFORE_KEY);
       const u = localStorage.getItem(UI_KEY);
       if (u) {
         const ui = JSON.parse(u);
@@ -813,10 +819,11 @@ export default function Editor({
       }
       setGlobalLang(initialLang);
       initialLangRef.current = initialLang;
-      if (!d) {
-        setGroups(seed(initialLang));
-        setFrames([{ ...SEED_FRAMES[0], name: t("home", initialLang) }]);
-      }
+      const seededGroups = seed(initialLang);
+      const seededFrames = [{ ...SEED_FRAMES[0], name: t("home", initialLang) }];
+      setGroups(seededGroups);
+      setFrames(seededFrames);
+      suppressAutoSaveRef.current = true;
     } catch {}
     setAiSettings(loadAiSettings());
     loadedRef.current = true;
@@ -904,15 +911,69 @@ export default function Editor({
     return () => mq.removeEventListener("change", apply);
   }, []);
 
+  /* Auto-save designs ONLY when signed in to an account; guests never persist designs. */
   useEffect(() => {
     if (!loadedRef.current || editAccess !== "editable") return;
-    try {
-      localStorage.setItem(
-        DOC_KEY,
-        JSON.stringify({ groups, frames, paletteKey, frame, title, brief, promptEdit, promptOptions, platform: platform ?? undefined, customPalette: customPalette ?? undefined, dynamicColor, theme }),
-      );
-    } catch {}
-  }, [editAccess, groups, frames, paletteKey, frame, title, brief, promptEdit, promptOptions, platform, customPalette, dynamicColor, theme]);
+    const currentDoc: Doc = {
+      groups,
+      frames,
+      paletteKey,
+      frame,
+      title,
+      brief,
+      promptEdit,
+      promptOptions,
+      platform: platform ?? undefined,
+      customPalette: customPalette ?? undefined,
+      dynamicColor,
+      theme,
+    };
+    const serialized = JSON.stringify(currentDoc);
+
+    if (suppressAutoSaveRef.current) {
+      suppressAutoSaveRef.current = false;
+      lastSavedJsonRef.current = serialized;
+      if (!cloudProjectIdRef.current) {
+        baselineJsonRef.current = serialized;
+      }
+      return;
+    }
+
+    if (!baselineJsonRef.current && !cloudProjectIdRef.current) {
+      baselineJsonRef.current = serialized;
+    }
+
+    if (!cloudUser) return;
+    if (serialized === lastSavedJsonRef.current) return;
+    if (!cloudProjectIdRef.current && serialized === baselineJsonRef.current) return;
+
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    setCloudSaveState("saving");
+    autoSaveTimerRef.current = setTimeout(() => {
+      void saveCloudProject({ id: cloudProjectIdRef.current, doc: currentDoc })
+        .then((saved) => {
+          setCloudProjectId(saved.id);
+          cloudProjectIdRef.current = saved.id;
+          lastSavedJsonRef.current = serialized;
+          setCloudSaveState("saved");
+          if (typeof window !== "undefined") {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get("project") !== saved.id) {
+              params.set("project", saved.id);
+              const q = params.toString();
+              window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+            }
+          }
+        })
+        .catch(() => {
+          setCloudSaveState("error");
+        });
+    }, 1200);
+
+    return () => {
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    };
+  }, [editAccess, cloudUser, groups, frames, paletteKey, frame, title, brief, promptEdit, promptOptions, platform, customPalette, dynamicColor, theme]);
 
   useEffect(() => {
     if (!loadedRef.current) return;
@@ -2584,17 +2645,105 @@ export default function Editor({
 
   /* Supabase auth subscription & cloud project loading */
   useEffect(() => {
-    void getCurrentUser().then(setCloudUser);
-    return onAuthChange(setCloudUser);
+    void getCurrentUser().then((u) => {
+      setCloudUser(u);
+      setAuthReady(true);
+    });
+    return onAuthChange((u) => {
+      setCloudUser(u);
+      setAuthReady(true);
+    });
   }, []);
+
+  const resetToFreshCanvas = useCallback(() => {
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    suppressAutoSaveRef.current = true;
+    setCloudProjectId(null);
+    cloudProjectIdRef.current = null;
+    setCloudSaveState("idle");
+    pastRef.current = [];
+    futureRef.current = [];
+    setDraftBefore(null);
+    setQuickUndo(false);
+    try {
+      localStorage.removeItem(DOC_KEY);
+      localStorage.removeItem(BEFORE_KEY);
+    } catch {}
+    const freshGroups = isMobile ? mobileSeed(lang) : seed(lang);
+    const freshFrames = [{ id: uid(), name: t("home", lang), x: 0, y: 0 }];
+    setGroups(freshGroups);
+    setFrames(freshFrames);
+    setPaletteKey("purple");
+    setCustomPalette(null);
+    setDynamicColor(false);
+    setTheme(normalizeTheme(undefined));
+    setTitle("");
+    setBrief("");
+    setPromptEdit(undefined);
+    setPromptOptions(undefined);
+    setPlatform(null);
+    setSelectedIds([]);
+    setSelectedFrameId(null);
+    setSelectedLinkId(null);
+    setWidths({});
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("project")) {
+        params.delete("project");
+        const q = params.toString();
+        window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+      }
+    }
+    queueMicrotask(() => fitRef.current());
+  }, [isMobile, lang, setGroups]);
 
   useEffect(() => {
     if (editAccess !== "editable" || !initialCloudProject) return;
+    suppressAutoSaveRef.current = true;
     importDoc(initialCloudProject.doc);
     setCloudProjectId(initialCloudProject.id);
+    cloudProjectIdRef.current = initialCloudProject.id;
+    setCloudSaveState("saved");
     onClearInitialCloudProject?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editAccess, initialCloudProject]);
+
+  useEffect(() => {
+    if (editAccess !== "editable" || !authReady || typeof window === "undefined") return;
+    if (initialCloudProject) return;
+    const params = new URLSearchParams(window.location.search);
+    const projectIdParam = params.get("project");
+    if (!projectIdParam) return;
+    if (!cloudUser) {
+      // Guest cannot load another user's private saved project; strip ?project= and show guest canvas.
+      params.delete("project");
+      const q = params.toString();
+      window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+      return;
+    }
+    if (cloudProjectIdRef.current === projectIdParam) return;
+    let active = true;
+    void loadCloudProject(projectIdParam)
+      .then((proj) => {
+        if (!active) return;
+        if (proj) {
+          suppressAutoSaveRef.current = true;
+          importDoc(proj.doc);
+          setCloudProjectId(proj.id);
+          cloudProjectIdRef.current = proj.id;
+          setCloudSaveState("saved");
+        } else {
+          params.delete("project");
+          const q = params.toString();
+          window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editAccess, authReady, cloudUser, initialCloudProject]);
 
   useEffect(() => {
     if (editAccess !== "editable" || typeof window === "undefined") return;
@@ -2627,17 +2776,33 @@ export default function Editor({
 
   const handleQuickCloudSave = async () => {
     if (!cloudUser) {
+      setAuthMode("signup");
       setAuthOpen(true);
       return;
     }
     if (cloudBusy) return;
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     setCloudBusy(true);
+    setCloudSaveState("saving");
     try {
-      const saved = await saveCloudProject({ id: cloudProjectId, doc: docRef.current });
+      const current = docRef.current;
+      const saved = await saveCloudProject({ id: cloudProjectIdRef.current, doc: current });
       setCloudProjectId(saved.id);
-      showToast("Saved to Cloud", 1600, "cloud_done");
+      cloudProjectIdRef.current = saved.id;
+      lastSavedJsonRef.current = JSON.stringify(current);
+      setCloudSaveState("saved");
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("project") !== saved.id) {
+          params.set("project", saved.id);
+          const q = params.toString();
+          window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+        }
+      }
+      showToast("Saved to your account", 1600, "cloud_done");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Could not save to cloud", 2600, "error");
+      setCloudSaveState("error");
+      showToast(err instanceof Error ? err.message : "Could not save design", 2600, "error");
     } finally {
       setCloudBusy(false);
     }
@@ -4666,6 +4831,112 @@ export default function Editor({
               </svg>
             </div>
           )}
+          {!isMobile && (
+            <div
+              style={{
+                position: "absolute",
+                left: 22,
+                top: 16,
+                zIndex: 40,
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "5px 6px 5px 12px",
+                borderRadius: 999,
+                background: p.surfaceContainerLow,
+                boxShadow: "0 2px 10px rgba(0,0,0,0.10), 0 0 0 1px rgba(0,0,0,0.04)",
+                color: p.onSurface,
+                fontSize: 12,
+                fontWeight: 600,
+                userSelect: "none",
+              }}
+            >
+              {cloudUser ? (
+                <>
+                  <Icon
+                    name={cloudSaveState === "saving" ? "sync" : cloudSaveState === "error" ? "cloud_off" : "cloud_done"}
+                    size={16}
+                    color={cloudSaveState === "error" ? p.error : p.primary}
+                  />
+                  <span style={{ color: p.onSurfaceVariant }}>
+                    {cloudSaveState === "saving"
+                      ? "Saving..."
+                      : cloudSaveState === "saved" || cloudProjectId
+                      ? "Saved to account"
+                      : "Auto-saves to account"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCloudOpen(true)}
+                    className="m3-press"
+                    style={{
+                      height: 28,
+                      padding: "0 10px",
+                      borderRadius: 999,
+                      border: "none",
+                      background: p.primaryContainer,
+                      color: p.onPrimaryContainer,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      marginLeft: 2,
+                    }}
+                  >
+                    My Designs
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Icon name="cloud_off" size={16} color={p.onSurfaceVariant} />
+                  <span style={{ color: p.onSurfaceVariant }}>Guest · Not saved</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("signup");
+                      setAuthOpen(true);
+                    }}
+                    className="m3-press"
+                    style={{
+                      height: 28,
+                      padding: "0 10px",
+                      borderRadius: 999,
+                      border: "none",
+                      background: p.primary,
+                      color: p.onPrimary,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      marginLeft: 2,
+                    }}
+                  >
+                    Create Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("signin");
+                      setAuthOpen(true);
+                    }}
+                    className="m3-press"
+                    style={{
+                      height: 28,
+                      padding: "0 8px",
+                      borderRadius: 999,
+                      border: "none",
+                      background: "transparent",
+                      color: p.primary,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Sign in
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           <Toolbar
             p={p}
             mode={mode}
@@ -5032,9 +5303,38 @@ export default function Editor({
         <AuthModal
           open={authOpen}
           onClose={() => setAuthOpen(false)}
-          onSuccess={(u) => {
+          initialMode={authMode}
+          onSuccess={(u, mode) => {
             setCloudUser(u);
-            showToast(`Signed in as ${u.email}`, 2000, "check");
+            const current = docRef.current;
+            const serialized = JSON.stringify(current);
+            if (baselineJsonRef.current && serialized !== baselineJsonRef.current) {
+              setCloudSaveState("saving");
+              void saveCloudProject({ id: null, doc: current })
+                .then((saved) => {
+                  setCloudProjectId(saved.id);
+                  cloudProjectIdRef.current = saved.id;
+                  lastSavedJsonRef.current = serialized;
+                  setCloudSaveState("saved");
+                  if (typeof window !== "undefined") {
+                    const params = new URLSearchParams(window.location.search);
+                    params.set("project", saved.id);
+                    const q = params.toString();
+                    window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+                  }
+                  showToast(
+                    mode === "signup" ? "Account created & design saved!" : "Signed in & design saved!",
+                    2200,
+                    "cloud_done",
+                  );
+                })
+                .catch(() => {
+                  setCloudSaveState("error");
+                  showToast(`Signed in as ${u.email}`, 2000, "check");
+                });
+            } else {
+              showToast(mode === "signup" ? `Welcome! Signed in as ${u.email}` : `Signed in as ${u.email}`, 2000, "check");
+            }
           }}
         />
 
@@ -5046,11 +5346,41 @@ export default function Editor({
             p={p}
             currentDoc={doc}
             activeProjectId={cloudProjectId}
-            onActiveProjectChange={(proj) => setCloudProjectId(proj?.id ?? null)}
+            onActiveProjectChange={(proj) => {
+              setCloudProjectId(proj?.id ?? null);
+              cloudProjectIdRef.current = proj?.id ?? null;
+              if (proj) {
+                setCloudSaveState("saved");
+                lastSavedJsonRef.current = JSON.stringify(docRef.current);
+                if (typeof window !== "undefined") {
+                  const params = new URLSearchParams(window.location.search);
+                  params.set("project", proj.id);
+                  const q = params.toString();
+                  window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+                }
+              }
+            }}
             onLoadProject={(proj) => {
+              suppressAutoSaveRef.current = true;
               importDoc(proj.doc);
               setCloudProjectId(proj.id);
+              cloudProjectIdRef.current = proj.id;
+              setCloudSaveState("saved");
+              if (typeof window !== "undefined") {
+                const params = new URLSearchParams(window.location.search);
+                params.set("project", proj.id);
+                const q = params.toString();
+                window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : "") + window.location.hash);
+              }
               showToast(`Opened "${proj.title}"`, 1800, "cloud_done");
+            }}
+            onNewProject={() => {
+              resetToFreshCanvas();
+              showToast("Started a new design", 1500, "add_box");
+            }}
+            onSignedOut={() => {
+              setCloudUser(null);
+              resetToFreshCanvas();
             }}
             onToast={showToast}
           />

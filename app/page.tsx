@@ -48,7 +48,7 @@ export default function Page() {
     setGlobalLang(initialLang);
     setLang(initialLang);
 
-    // If URL contains hash or cloud param indicating editor or document, jump straight to editor
+    // If URL contains hash or cloud/project param indicating editor or document, jump straight to editor
     if (typeof window !== "undefined") {
       const hash = window.location.hash;
       const search = window.location.search;
@@ -58,7 +58,8 @@ export default function Page() {
         hash.includes("editor") ||
         hash.includes("doc") ||
         search.includes("view=editor") ||
-        search.includes("cloud=")
+        search.includes("cloud=") ||
+        search.includes("project=")
       ) {
         setView("editor");
       }
@@ -71,7 +72,8 @@ export default function Page() {
           curHash.includes("canvas") ||
           curHash.includes("editor") ||
           curHash.includes("doc") ||
-          curSearch.includes("cloud=")
+          curSearch.includes("cloud=") ||
+          curSearch.includes("project=")
         ) {
           setView("editor");
         } else if (!curHash || curHash === "#" || curHash === "#home") {
@@ -91,17 +93,31 @@ export default function Page() {
   }, [phase]);
 
   const handleStartDesigning = (project?: CloudProject) => {
-    if (project) setInitialCloudProject(project);
+    if (project) {
+      setInitialCloudProject(project);
+    } else {
+      setInitialCloudProject(null);
+    }
     setView("editor");
     if (typeof window !== "undefined") {
-      window.location.hash = "#app";
+      const params = new URLSearchParams(window.location.search);
+      params.delete("cloud");
+      if (project) params.set("project", project.id);
+      else params.delete("project");
+      const q = params.toString();
+      window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : "") + "#app");
     }
   };
 
   const handleBackHome = () => {
+    setInitialCloudProject(null);
     setView("home");
     if (typeof window !== "undefined") {
-      window.location.hash = "";
+      const params = new URLSearchParams(window.location.search);
+      params.delete("cloud");
+      params.delete("project");
+      const q = params.toString();
+      window.history.replaceState(null, "", window.location.pathname + (q ? `?${q}` : ""));
     }
   };
 
